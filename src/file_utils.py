@@ -1,0 +1,66 @@
+import pandas as pd
+
+
+def log(message, level="INFO"):
+    """
+    Log a message to the console.
+    :param message: The message to log.
+    :param level: The log level (default is "INFO").
+    :return: None
+    """
+    print(f"{level}: {message}")
+
+
+def get_input_customer_files(input_dir):
+    """
+    Get the input customer sales file - the customer file are expected to be in CSV format.
+    :param input_dir: Directory to look for input customer sales file.
+    :return: Input customer sales file.
+    """
+    customer_file_path = None
+
+    customer_file = next(input_dir.glob("*.csv"), None)
+    if customer_file:
+        log(f"Found customer sales file in the input directory: {customer_file}")
+        customer_file_path = f"{input_dir}/{customer_file}"
+    else:
+        log(f"No customer sales file found in the input directory: {input_dir}", level="ERROR")
+    return customer_file_path
+
+
+def does_customer_file_exist(file_path):
+    """
+    Check if the customer sales file exists in the input directory.
+    :param file_path: Path of the customer sales file to check.
+    :return: True if the file exists, False otherwise.
+    """
+    if file_path.exists():
+        log(f"Customer sales file exists: {file_path}")
+        return True
+    else:
+        log(f"Customer sales file does not exist: {file_path}", level="ERROR")
+        return False
+
+
+def move_processed_file_to_target(file_path, target_path):
+    """
+    Move the processed customer sales file to the target directory.
+    :param file_path: Path of the processed customer sales file to move.
+    :param target_path: Path of the target directory to move the file to.
+    """
+    file_path.rename(target_path)
+
+
+def read_csv_as_dataframe(file_path):
+    """
+    Read a CSV file into a pandas DataFrame.
+    :param file_path: Path of the CSV file to read.
+    :return: A pandas DataFrame containing the data from the CSV file.
+    """
+    try:
+        df = pd.read_csv(file_path)
+        log(f"Successfully read CSV file: {file_path}")
+        return df
+    except Exception as e:
+        log(f"Error reading CSV file {file_path}: {e}", level="ERROR")
+        raise
