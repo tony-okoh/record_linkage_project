@@ -51,14 +51,15 @@ def move_processed_file_to_target(file_path, target_path):
     file_path.rename(target_path)
 
 
-def read_csv_as_dataframe(file_path):
+def read_csv_as_dataframe(file_path, dtype=None):
     """
     Read a CSV file into a pandas DataFrame.
     :param file_path: Path of the CSV file to read.
+    :param dtype: Optional dictionary specifying the data types for the columns.
     :return: A pandas DataFrame containing the data from the CSV file.
     """
     try:
-        df = pd.read_csv(file_path)
+        df = pd.read_csv(file_path, dtype=dtype)
         log(f"Successfully read CSV file: {file_path}")
         return df
     except Exception as e:
