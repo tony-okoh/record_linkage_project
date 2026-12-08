@@ -1,9 +1,7 @@
 # Customer Record Linkage
 
-A reproducible demonstration project for identifying duplicate customer
-records. The project creates a controlled benchmark, generates candidate
-pairs with multi-pass blocking, scores the candidates, classifies them, and
-evaluates the results against known ground truth.
+A reproducible project for identifying duplicate customer records directly from customer CSV input. 
+An optional controlled benchmark supports evaluation against known ground truth.
 
 ## Setup
 
@@ -15,58 +13,48 @@ python -m pip install -r requirements.txt
 
 ## Input data
 
-Put one source CSV in `data/input/` (for example,
-`data/input/customers.csv`). It must contain:
+The pipeline can match source data directly; 
+Creating a benchmark is optional. By default, put one source CSV in `data/input/` 
+(for example, `data/input/customers.csv`). 
 
-| Column     | Purpose                                 |
-|------------|-----------------------------------------|
-| `id`       | Unique, non-empty source row identifier |
-| `name`     | Customer name                           |
-| `address`  | Customer address                        |
-| `email`    | Customer email                          |
-| `phone`    | Customer phone number                   |
-| `username` | Customer username                       |
+You can also pass a CSV file or a directory on any mounted drive. The CSV must contain:
 
-The benchmark generator requires exactly one CSV in that directory. It does
-not modify the input file.
+| Column          | Purpose                                                  |
+|-----------------|----------------------------------------------------------|
+| `name`          | Customer name                                            |
+| `address`       | Customer address                                         |
+| `email`         | Customer email                                           |
+| `phone`         | Customer phone number                                    |
+| `username`      | Customer username                                        |
+| `id` (optional) | Unique, non-empty row identifier; excluded from matching |
 
-## Create the benchmark
+If `id` is absent, the loader generates a `record_id` for each input row. An
+existing `record_id` column is also accepted when `id` is absent. If the input
+is a directory, it must contain exactly one CSV.
 
-Run:
+## Run duplicate detection
 
-```bash
-python -m src.prepare_benchmark
-```
-
-With the default settings, this assigns unique `record_id` values to the
-original records, selects 500 source records, and appends a corrupted copy of
-each. The random seed is fixed so repeated runs with the same input are
-reproducible. Variations include character substitutions, deletions and
-transpositions, address abbreviations, email and phone changes, and occasional
-missing matching values.
-
-The generator writes:
-
-| File                                     | Contents                                                                                                |
-|------------------------------------------|---------------------------------------------------------------------------------------------------------|
-| `data/benchmark/customers_benchmark.csv` | Original and injected records, with a unique `record_id` for every row and `source_id` for ground truth |
-| `data/benchmark/known_matches.csv`       | The injected duplicate pairs                                                                            |
-| `data/benchmark/known_nonmatches.csv`    | Up to 500 naturally occurring similar-name/address pairs between distinct original customers            |
-
-For 5,000 original rows and the default 500 injected copies, the benchmark has
-5,500 rows. The benchmark excludes the source `id`, `card number`, and
-`ip address`. Keep `source_id` for evaluation only; do not use it to generate
-candidates or classify records. Hard-negative pairs add labels, not records.
-
-## Run the matching pipeline
-
-After preparing the benchmark, run:
+Run the matching pipeline directly on your source data:
 
 ```bash
 python -m src.main
 ```
 
-The current pipeline:
+To select a CSV anywhere on your computer and choose where results are saved:
+
+```bash
+python -m src.main \
+  --input "$HOME/Documents/record_linkage/customers.csv" \
+  --output-dir "$HOME/Documents/record_linkage/results"
+```
+
+No benchmark or known-match file is needed for this mode. Use
+`python -m src.main --help` to see all options.
+
+The pipeline writes these files to the selected output directory 
+(by default `data/output/`):
+
+Matching process:
 
 1. Loads `record_id` and the approved matching fields, excluding ground-truth
    and other metadata.
@@ -78,25 +66,58 @@ The current pipeline:
    RapidFuzz similarity scores. Missing values are omitted from the weighted
    score rather than treated as mismatches.
 5. Classifies each candidate as `Match`, `Review`, or `Non-match`.
-6. Evaluates candidate recall and final matching metrics against the known
-   pairs. `source_id` is loaded separately and used only during evaluation.
+6. Reports candidate-generation metrics. When running a prepared benchmark,
+   it also evaluates candidate recall and final matching metrics against known
+   pairs. `source_id` is loaded separately and used only for that evaluation.
 
 Default similarity weights and classification thresholds are defined in
 `src/matching.py`. The blocking fields are defined in `src/blocking.py`.
-
-The pipeline writes these files to `data/output/`:
 
 | File                     | Contents                                                             |
 |--------------------------|----------------------------------------------------------------------|
 | `matched_records.csv`    | Candidate pairs classified as `Match`, including their field scores  |
 | `review_records.csv`     | Candidate pairs classified as `Review`, including their field scores |
-| `evaluation_results.csv` | Run metrics                                                          |
-| `performance_report.csv` | Run metrics, including strategy and execution time                   |
+| `evaluation_results.csv` | Run summary; quality metrics are marked unavailable without labels   |
+| `performance_report.csv` | Candidate counts/reduction, predictions, and execution time           |
 
 `Non-match` candidate pairs are not written to a separate output file. The
-evaluation metrics include the all-pairs count, number of candidates,
-candidate reduction and recall, final precision/recall/F1, and—when
-hard-negative labels are available—the hard-negative false-match rate.
+pipeline can report candidate-generation and timing metrics without labels,
+but precision and recall require known ground-truth pairs.
+
+## Optional: create and evaluate a controlled benchmark
+
+Benchmark generation is a separate utility for testing and comparing pipeline
+quality; it is not part of normal duplicate detection. Run it when you have a
+source dataset and want known positive and hard-negative examples:
+
+```bash
+python -m src.prepare_benchmark \
+  --input "$HOME/Documents/record_linkage/customers.csv" \
+  --benchmark-dir "$HOME/Documents/record_linkage/benchmark"
+```
+
+By default, 500 corrupted copies are added and the random seed ensures
+reproducibility. Variations include character edits, address abbreviations,
+email/phone changes, and occasional missing values. For 5,000 source rows,
+the benchmark contains 5,500 rows.
+
+The generator writes `customers_benchmark.csv`, `known_matches.csv`, and
+`known_nonmatches.csv` to the benchmark directory. It retains `source_id` only
+for evaluation and excludes `id`from matching records.
+The hard-negative labels do not add records.
+
+Run the benchmark through the same matching pipeline with:
+
+```bash
+python -m src.main \
+  --benchmark-dir "$HOME/Documents/record_linkage/benchmark" \
+  --output-dir "$HOME/Documents/record_linkage/results"
+```
+
+In this mode, evaluation results include candidate recall, final
+precision/recall/F1, and hard-negative false-match rate when labels are
+available. `--input` and `--benchmark-dir` are mutually exclusive. Both
+commands expand `~` to your home directory.
 
 ## Tests
 

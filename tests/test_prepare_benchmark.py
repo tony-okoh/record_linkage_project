@@ -1,6 +1,9 @@
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
+from src import prepare_benchmark
 from src.prepare_benchmark import change_value, create_benchmark
 
 
@@ -113,3 +116,43 @@ def test_create_benchmark_requires_a_single_csv_in_directory(tmp_path):
     (tmp_path / "two.csv").write_text("id\n2\n", encoding="utf-8")
     with pytest.raises(ValueError, match="Expected one customer CSV"):
         create_benchmark(tmp_path, benchmark_dir=tmp_path / "output")
+
+
+def test_prepare_benchmark_cli_accepts_custom_paths(monkeypatch, tmp_path):
+    received = {}
+
+    def fake_create_benchmark(file_path, benchmark_dir):
+        received["file_path"] = file_path
+        received["benchmark_dir"] = benchmark_dir
+
+    monkeypatch.setattr(prepare_benchmark, "create_benchmark", fake_create_benchmark)
+
+    prepare_benchmark.main([
+        "--input", str(tmp_path / "customers.csv"),
+        "--benchmark-dir", str(tmp_path / "benchmark"),
+    ])
+
+    assert received == {
+        "file_path": tmp_path / "customers.csv",
+        "benchmark_dir": tmp_path / "benchmark",
+    }
+
+
+def test_prepare_benchmark_cli_expands_home_directory(monkeypatch):
+    received = {}
+
+    def fake_create_benchmark(file_path, benchmark_dir):
+        received["file_path"] = file_path
+        received["benchmark_dir"] = benchmark_dir
+
+    monkeypatch.setattr(prepare_benchmark, "create_benchmark", fake_create_benchmark)
+
+    prepare_benchmark.main([
+        "--input", "~/Documents/customers.csv",
+        "--benchmark-dir", "~/Documents/benchmark",
+    ])
+
+    assert received["file_path"] == Path.home() / "Documents" / "customers.csv"
+    assert received["benchmark_dir"] == (
+        Path.home() / "Documents" / "benchmark"
+    )

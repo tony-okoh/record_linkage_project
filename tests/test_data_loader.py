@@ -4,6 +4,7 @@ import pytest
 from src.data_loader import (
     get_input_customer_files,
     load_benchmark,
+    load_customer_records,
     move_processed_file_to_target,
     read_csv_as_dataframe,
 )
@@ -94,3 +95,42 @@ def test_load_benchmark_rejects_missing_or_invalid_required_data(tmp_path, updat
 
     with pytest.raises(ValueError):
         load_benchmark(path)
+
+
+def test_load_customer_records_uses_source_id_without_matching_metadata(tmp_path):
+    path = tmp_path / "customers.csv"
+    frame = _benchmark_frame().drop(columns=["record_id", "card number"])
+    frame["id"] = ["001", "002"]
+    frame.to_csv(path, index=False)
+
+    records = load_customer_records(path)
+
+    assert records.columns.tolist() == ["record_id", *MATCH_FIELDS]
+    assert records["record_id"].tolist() == ["001", "002"]
+
+
+def test_load_customer_records_generates_ids_when_source_has_no_identifier(tmp_path):
+    path = tmp_path / "customers.csv"
+    frame = _benchmark_frame().drop(columns=["record_id", "source_id", "card number"])
+    frame.to_csv(path, index=False)
+
+    records = load_customer_records(path)
+
+    assert records["record_id"].tolist() == ["R000001", "R000002"]
+
+
+@pytest.mark.parametrize(
+    ("id_values", "message"),
+    [
+        (["same", "same"], "must be unique"),
+        (["valid", ""], "must be non-empty"),
+    ],
+)
+def test_load_customer_records_validates_source_ids(tmp_path, id_values, message):
+    path = tmp_path / "customers.csv"
+    frame = _benchmark_frame().drop(columns=["record_id", "source_id", "card number"])
+    frame.insert(0, "id", id_values)
+    frame.to_csv(path, index=False)
+
+    with pytest.raises(ValueError, match=message):
+        load_customer_records(path)

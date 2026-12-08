@@ -94,3 +94,54 @@ def load_benchmark(file_path):
     # Return only the record identifier and approved matching attributes.
     # This excludes source_id, id, card number, ip address, and other columns.
     return df.loc[:, ["record_id", *MATCH_COLUMNS]].copy()
+
+
+def load_customer_records(file_path, id_column="id"):
+    """
+    Load source customer records for matching without benchmark labels.
+    :param file_path: Path to the source customer CSV file or directory containing the CSV.
+    :param id_column: Optional name of the unique identifier column in the source CSV.
+    :return: A pandas DataFrame containing the source customer records with record_id and approved matching fields.
+    :raises FileNotFoundError: If the source CSV file does not exist.
+    :raises ValueError: If the source CSV file is missing required columns or has invalid record_id values.
+    """
+    path = Path(file_path).expanduser()
+    if path.is_dir():
+        files = sorted(path.glob("*.csv"))
+        if not files:
+            raise FileNotFoundError(f"No customer CSV found in input directory: {path}")
+        if len(files) > 1:
+            raise ValueError(f"Expected one customer CSV in input directory: {path}")
+        path = files[0]
+    if not path.is_file():
+        raise FileNotFoundError(f"Customer CSV not found: {path}")
+
+    df = read_csv_as_dataframe(file_path=path, dtype="string")
+    missing_columns = set(MATCH_COLUMNS).difference(df.columns)
+    if missing_columns:
+        raise ValueError(
+            f"Customer CSV is missing required columns: {sorted(missing_columns)}"
+        )
+
+    if id_column in df.columns:
+        record_ids = df[id_column].str.strip()
+        if record_ids.isna().any() or record_ids.eq("").any():
+            raise ValueError(f"{id_column} values must be non-empty.")
+        if record_ids.duplicated().any():
+            raise ValueError(f"{id_column} values must be unique.")
+    elif "record_id" in df.columns:
+        record_ids = df["record_id"].str.strip()
+        if record_ids.isna().any() or record_ids.eq("").any():
+            raise ValueError("record_id values must be non-empty.")
+        if record_ids.duplicated().any():
+            raise ValueError("record_id values must be unique.")
+    else:
+        record_ids = pd.Series(
+            [f"R{i:06d}" for i in range(1, len(df) + 1)],
+            index=df.index,
+            dtype="string",
+        )
+
+    records = df.loc[:, MATCH_COLUMNS].copy()
+    records.insert(0, "record_id", record_ids)
+    return records

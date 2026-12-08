@@ -1,3 +1,4 @@
+import argparse
 import random
 import re
 from difflib import SequenceMatcher
@@ -12,13 +13,13 @@ from src import data_loader
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 INPUT_DIR = PROJECT_ROOT / "data" / "input"
 BENCHMARK_DIR = PROJECT_ROOT / "data" / "benchmark"
-HARD_NEGATIVE_COUNT = 500
-HARD_NEGATIVE_SIMILARITY = 0.78
-MAX_BLOCK_SIZE = 200
 
 # Keep the benchmark reproducible between runs.
 RANDOM_SEED = 42
 DUPLICATE_COUNT = 500
+HARD_NEGATIVE_COUNT = 500
+HARD_NEGATIVE_SIMILARITY = 0.78
+MAX_BLOCK_SIZE = 200
 
 # Only these fields are used for record matching.
 MATCH_COLUMNS = ["name", "address", "email", "phone", "username"]
@@ -30,7 +31,15 @@ ADDRESS_STOP_WORDS = {
 
 
 def _edit_characters(value, rng):
-    """Apply one character-level typo while leaving the value's shape intact."""
+    """
+    Helper function - applies a single character-level edit to the input string `value`.
+    The edit can be a substitution, deletion, or transposition of characters.
+    The function ensures that the shape of the value remains intact while introducing a small variation.
+    Apply one character-level typo while leaving the value's shape intact.
+    :param value: The input string to modify.
+    :param rng: A random number generator instance for reproducibility.
+    :return: The modified string with a character-level edit.
+    """
     characters = list(value)
     positions = [i for i, char in enumerate(characters) if char.isalnum()]
 
@@ -64,7 +73,13 @@ def _edit_characters(value, rng):
 
 
 def change_value(value, field, rng=None):
-    """Apply a deterministic, field-appropriate variation to a customer value."""
+    """
+    Apply a deterministic, field-appropriate variation to a customer value.
+    :param value: The original value to modify.
+    :param field: The field for which to apply the variation.
+    :param rng: A random number generator instance for reproducibility.
+    :return: The modified value.
+    """
     if pd.isna(value) or not str(value).strip():
         return value
 
@@ -111,8 +126,15 @@ def change_value(value, field, rng=None):
     return value
 
 
-def _input_file(file_path):
-    path = Path(file_path)
+def resolve_input_file_path(file_path):
+    """
+    Determine the input customer file path. If a directory is provided,
+    it looks for a single CSV file in that directory.
+    If a file path is provided, it checks if the file exists.
+    :param file_path: The path to the input customer file or directory.
+    :return: The path to the input customer file.
+    """
+    path = Path(file_path).expanduser()
     if path.is_dir():
         files = sorted(path.glob("*.csv"))
         if not files:
@@ -124,13 +146,23 @@ def _input_file(file_path):
 
 
 def _normalise_text(value):
+    """
+    Normalize text for comparison by converting to lowercase and removing non-alphanumeric characters.
+    :param value: The input string to normalize.
+    :return: The normalized string.
+    """
     if pd.isna(value):
         return ""
     return "".join(char for char in str(value).lower() if char.isalnum())
 
 
 def _hard_negative_pairs(customers, limit=HARD_NEGATIVE_COUNT):
-    """Find naturally occurring near-name/address pairs between distinct customers."""
+    """
+    Find naturally occurring near-name/address pairs between distinct customers.
+    :param customers: A DataFrame of customer records.
+    :param limit: The maximum number of hard-negative pairs to return.
+    :return: A list of dictionaries representing the hard-negative pairs.
+    """
     buckets = {}
     for row_index, row in customers.iterrows():
         for field in ("name", "address"):
@@ -185,11 +217,24 @@ def _hard_negative_pairs(customers, limit=HARD_NEGATIVE_COUNT):
 
 def create_benchmark(file_path=INPUT_DIR, duplicate_count=DUPLICATE_COUNT,
                      benchmark_dir=BENCHMARK_DIR):
-    """Create benchmark data and ground-truth pairs without modifying the input."""
+    """
+    Create benchmark data and ground-truth pairs without modifying the input.
+    Functionality:
+    1. Load the input customer data from a CSV file.
+    2. Validate the input data for required columns and uniqueness of IDs.
+    3. Randomly select a specified number of records to create duplicates.
+    4. Apply deterministic variations to the selected records to create duplicates.
+    5. Generate known matches and hard-negative pairs for evaluation.
+    6. Save the benchmark data, known matches, and known non-matches to CSV files.
+    :param file_path: Path to the input customer CSV file or directory containing the CSV.
+    :param duplicate_count: Number of duplicates to inject into the benchmark.
+    :param benchmark_dir: Directory to save the benchmark CSV files.
+    :raises ValueError: If the input data is invalid or insufficient for creating the benchmark.
+    """
     if not isinstance(duplicate_count, int) or duplicate_count < 0:
         raise ValueError("duplicate_count must be a non-negative integer.")
 
-    source_path = _input_file(file_path)
+    source_path = resolve_input_file_path(file_path)
 
     customers = data_loader.read_csv_as_dataframe(
         source_path, dtype={"id": "string"}
@@ -253,7 +298,7 @@ def create_benchmark(file_path=INPUT_DIR, duplicate_count=DUPLICATE_COUNT,
     ).drop(columns=["id", "card number", "ip address"], errors="ignore")
 
     hard_negatives = _hard_negative_pairs(customers)
-    output_dir = Path(benchmark_dir)
+    output_dir = Path(benchmark_dir).expanduser()
     output_dir.mkdir(parents=True, exist_ok=True)
     benchmark.to_csv(output_dir / "customers_benchmark.csv", index=False)
     pd.DataFrame(
@@ -272,5 +317,30 @@ def create_benchmark(file_path=INPUT_DIR, duplicate_count=DUPLICATE_COUNT,
     print(f"Known hard-negative pairs: {len(hard_negatives)}")
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Create benchmark records and known match labels."
+    )
+    parser.add_argument(
+        "--input",
+        "--input-path",
+        dest="input_path",
+        type=Path,
+        default=INPUT_DIR,
+        help="Input customer CSV file or directory (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--benchmark-dir",
+        type=Path,
+        default=BENCHMARK_DIR,
+        help="Directory for benchmark files (default: %(default)s).",
+    )
+    args = parser.parse_args(argv)
+    create_benchmark(
+        file_path=args.input_path.expanduser(),
+        benchmark_dir=args.benchmark_dir.expanduser(),
+    )
+
+
 if __name__ == "__main__":
-    create_benchmark()
+    main()
