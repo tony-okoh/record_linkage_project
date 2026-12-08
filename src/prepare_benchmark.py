@@ -6,8 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from constants.project_constants import DUPLICATE_COUNT, MATCH_COLUMNS, RANDOM_SEED
-from src import file_utils
+from src import data_loader
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +15,14 @@ BENCHMARK_DIR = PROJECT_ROOT / "data" / "benchmark"
 HARD_NEGATIVE_COUNT = 500
 HARD_NEGATIVE_SIMILARITY = 0.78
 MAX_BLOCK_SIZE = 200
+
+# Keep the benchmark reproducible between runs.
+RANDOM_SEED = 42
+DUPLICATE_COUNT = 500
+
+# Only these fields are used for record matching.
+MATCH_COLUMNS = ["name", "address", "email", "phone", "username"]
+
 ADDRESS_STOP_WORDS = {
     "street", "st", "road", "rd", "avenue", "ave", "lane", "ln",
     "drive", "dr", "court", "ct", "boulevard", "blvd", "unit", "apt",
@@ -183,10 +190,8 @@ def create_benchmark(file_path=INPUT_DIR, duplicate_count=DUPLICATE_COUNT,
         raise ValueError("duplicate_count must be a non-negative integer.")
 
     source_path = _input_file(file_path)
-    if not file_utils.does_customer_file_exist(source_path):
-        raise FileNotFoundError(f"Input customer sales file not found: {source_path}")
 
-    customers = file_utils.read_csv_as_dataframe(
+    customers = data_loader.read_csv_as_dataframe(
         source_path, dtype={"id": "string"}
     )
     required_columns = {"id", *MATCH_COLUMNS}

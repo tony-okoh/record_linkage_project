@@ -1,5 +1,7 @@
 import pandas as pd
+from pathlib import Path
 
+from constants.project_constants import MATCH_COLUMNS
 
 def log(message, level="INFO"):
     """
@@ -65,3 +67,36 @@ def read_csv_as_dataframe(file_path, dtype=None):
     except Exception as e:
         log(f"Error reading CSV file {file_path}: {e}", level="ERROR")
         raise
+
+
+def load_benchmark(file_path):
+    """
+    Load and validate benchmark records for matching.
+
+    Only record_id and approved matching fields are returned.
+    Ground-truth and source identifiers are intentionally excluded.
+    """
+    path = Path(file_path)
+
+    if not path.is_file():
+        raise FileNotFoundError(f"Benchmark CSV not found: {path}")
+
+    df = pd.read_csv(path, dtype="string")
+
+    required_columns = {"record_id", *MATCH_COLUMNS}
+    missing_columns = required_columns.difference(df.columns)
+    if missing_columns:
+        raise ValueError(
+            f"Benchmark is missing required columns: {sorted(missing_columns)}"
+        )
+
+    record_ids = df["record_id"].str.strip()
+    if record_ids.isna().any() or record_ids.eq("").any():
+        raise ValueError("record_id values must be non-empty.")
+
+    if record_ids.duplicated().any():
+        raise ValueError("record_id values must be unique.")
+
+    # Return only the record identifier and approved matching attributes.
+    # This excludes source_id, id, card number, ip address, and other columns.
+    return df.loc[:, ["record_id", *MATCH_COLUMNS]].copy()

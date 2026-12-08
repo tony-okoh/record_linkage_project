@@ -1,6 +1,7 @@
 import pandas as pd
+import pytest
 
-from src.prepare_benchmark import create_benchmark
+from src.prepare_benchmark import change_value, create_benchmark
 
 
 def test_create_benchmark_preserves_source_and_writes_ground_truth(tmp_path):
@@ -46,3 +47,69 @@ def test_create_benchmark_preserves_source_and_writes_ground_truth(tmp_path):
     assert len(nonmatches) == 1
     assert set(nonmatches.iloc[0]) == {"R000001", "R000002"}
     assert source_path.read_bytes() == original_bytes
+
+
+def test_change_value_applies_field_specific_variations():
+    assert change_value("10 High Street", "address") == "10 High St"
+    assert change_value("", "name") == ""
+    assert pd.isna(change_value(pd.NA, "phone"))
+    assert change_value("unchanged", "unsupported") == "unchanged"
+    assert change_value("Jonathan", "name") != "Jonathan"
+
+
+@pytest.mark.parametrize(
+    ("frame", "duplicate_count", "message"),
+    [
+        (
+            pd.DataFrame({"id": ["1"], "name": ["Ada"]}),
+            0,
+            "Missing required columns",
+        ),
+        (
+            pd.DataFrame({
+                "id": ["1", "1"],
+                "name": ["Ada", "Grace"],
+                "address": ["1 Main St", "2 River Rd"],
+                "email": ["a@example.com", "g@example.com"],
+                "phone": ["123", "456"],
+                "username": ["ada", "grace"],
+            }),
+            1,
+            "unique",
+        ),
+        (
+            pd.DataFrame({
+                "id": ["1"],
+                "name": ["Ada"],
+                "address": ["1 Main St"],
+                "email": ["a@example.com"],
+                "phone": ["123"],
+                "username": ["ada"],
+            }),
+            2,
+            "Not enough source records",
+        ),
+    ],
+)
+def test_create_benchmark_rejects_invalid_input(
+    tmp_path, frame, duplicate_count, message
+):
+    source_path = tmp_path / "customers.csv"
+    frame.to_csv(source_path, index=False)
+
+    with pytest.raises(ValueError, match=message):
+        create_benchmark(
+            source_path,
+            duplicate_count=duplicate_count,
+            benchmark_dir=tmp_path / "output",
+        )
+
+
+def test_create_benchmark_requires_a_single_csv_in_directory(tmp_path):
+    with pytest.raises(FileNotFoundError, match="No customer CSV"):
+        create_benchmark(tmp_path, benchmark_dir=tmp_path / "output")
+
+    (tmp_path / "one.csv").write_text("id\n1\n", encoding="utf-8")
+    (tmp_path / "two.csv").write_text("id\n2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Expected one customer CSV"):
+        create_benchmark(tmp_path, benchmark_dir=tmp_path / "output")

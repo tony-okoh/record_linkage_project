@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Customer data: raw and generated files
+/data/input/*
+!/data/input/.gitkeep
+/data/benchmark/*
+!/data/benchmark/.gitkeep
+/data/output/*
+!/data/output/.gitkeep
