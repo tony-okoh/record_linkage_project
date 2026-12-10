@@ -1,11 +1,10 @@
 # Customer Record Linkage
 
-A reproducible project for identifying duplicate customer records directly from customer CSV input. 
-An optional controlled benchmark supports evaluation against known ground truth.
+A record-linkage project for measuring a simple all-pairs baseline against a
+faster candidate-generation strategy. Run the baseline first, then compare the
+optimized entry point using the same input and matching scores.
 
 ## Setup
-
-Use Python 3 and install the project dependencies:
 
 ```bash
 python -m pip install -r requirements.txt
@@ -13,82 +12,65 @@ python -m pip install -r requirements.txt
 
 ## Input data
 
-The pipeline can match source data directly; 
-Creating a benchmark is optional. By default, put one source CSV in `data/input/` 
-(for example, `data/input/customers.csv`). 
+By default, the pipeline reads the only CSV in `data/input/`. You can also
+provide a CSV file or a directory containing exactly one CSV. Required
+matching columns:
 
-You can also pass a CSV file or a directory on any mounted drive. The CSV must contain:
+| Column | Purpose |
+| --- | --- |
+| `name` | Customer name |
+| `address` | Customer address |
+| `email` | Customer email |
+| `phone` | Customer phone number |
+| `username` | Customer username |
 
-| Column          | Purpose                                                  |
-|-----------------|----------------------------------------------------------|
-| `name`          | Customer name                                            |
-| `address`       | Customer address                                         |
-| `email`         | Customer email                                           |
-| `phone`         | Customer phone number                                    |
-| `username`      | Customer username                                        |
-| `id` (optional) | Unique, non-empty row identifier; excluded from matching |
+`id` is optional and is used only as a record identifier, never as a matching
+attribute. If neither `id` nor `record_id` exists, the loader generates a
+unique `record_id` for each row.
 
-If `id` is absent, the loader generates a `record_id` for each input row. An
-existing `record_id` column is also accepted when `id` is absent. If the input
-is a directory, it must contain exactly one CSV.
+## Baseline: all-pairs matching
 
-## Run duplicate detection
-
-Run the matching pipeline directly on your source data:
-
-```bash
-python -m src.main
-```
-
-To select a CSV anywhere on your computer and choose where results are saved:
+Run the deliberately simple baseline first:
 
 ```bash
 python -m src.main \
   --input "$HOME/Documents/record_linkage/customers.csv" \
-  --output-dir "$HOME/Documents/record_linkage/results"
+  --output-dir "$HOME/Documents/record_linkage/baseline"
 ```
 
-No benchmark or known-match file is needed for this mode. Use
-`python -m src.main --help` to see all options.
+The baseline compares and scores every unique record pair. This can take a
+long time on larger datasets; progress is printed every 250,000 pairs. It
+provides a straightforward reference point for the later optimization.
 
-The pipeline writes these files to the selected output directory 
-(by default `data/output/`):
+## Optimized version: multi-pass blocking
 
-Matching process:
+Run the separate optimized entry point against the same source:
 
-1. Loads `record_id` and the approved matching fields, excluding ground-truth
-   and other metadata.
-2. Normalises text by case-folding, removing accents and punctuation, and
-   normalises phone numbers to digits.
-3. Generates candidates using exact, multi-pass blocking on normalised email,
-   phone, and username. Pairs found by more than one rule are deduplicated.
-4. Compares normalised name, address, email, phone, and username values with
-   RapidFuzz similarity scores. Missing values are omitted from the weighted
-   score rather than treated as mismatches.
-5. Classifies each candidate as `Match`, `Review`, or `Non-match`.
-6. Reports candidate-generation metrics. When running a prepared benchmark,
-   it also evaluates candidate recall and final matching metrics against known
-   pairs. `source_id` is loaded separately and used only for that evaluation.
+```bash
+python -m src.main_optimized \
+  --input "$HOME/Documents/record_linkage/customers.csv" \
+  --output-dir "$HOME/Documents/record_linkage/optimized"
+```
 
-Default similarity weights and classification thresholds are defined in
-`src/matching.py`. The blocking fields are defined in `src/blocking.py`.
+Multi-pass blocking generates candidates from exact normalized email, phone,
+and username values, then scores those candidates using the same rules as the
+baseline. It reduces work by not comparing records outside those candidate
+blocks, but can miss duplicates when all blocking fields differ. The reports
+measure this trade-off; no accuracy result is assumed or forced.
 
-| File                     | Contents                                                             |
-|--------------------------|----------------------------------------------------------------------|
-| `matched_records.csv`    | Candidate pairs classified as `Match`, including their field scores  |
-| `review_records.csv`     | Candidate pairs classified as `Review`, including their field scores |
-| `evaluation_results.csv` | Run summary; quality metrics are marked unavailable without labels   |
-| `performance_report.csv` | Candidate counts/reduction, predictions, and execution time           |
+Both entry points write `matched_records.csv`, `review_records.csv`,
+`evaluation_results.csv`, and `performance_report.csv` to the chosen output
+directory. A run replaces files with the same names in that directory, so use
+separate directories to retain baseline and optimized results.
 
-`Non-match` candidate pairs are not written to a separate output file. The
-pipeline can report candidate-generation and timing metrics without labels,
-but precision and recall require known ground-truth pairs.
+Without ground-truth labels, quality metrics such as precision and recall are
+marked unavailable. The performance report still shows total possible pairs,
+candidate pairs, candidate reduction, match/review counts, and execution time.
 
-## Optional: create and evaluate a controlled benchmark
+## Optional: controlled benchmark and ground-truth evaluation
 
-Benchmark generation is a separate utility for testing and comparing pipeline
-quality; it is not part of normal duplicate detection. Run it when you have a
-source dataset and want known positive and hard-negative examples:
+To measure candidate recall and matching quality, create a labeled benchmark
+from your source data:
 
 ```bash
 python -m src.prepare_benchmark \
@@ -96,36 +78,39 @@ python -m src.prepare_benchmark \
   --benchmark-dir "$HOME/Documents/record_linkage/benchmark"
 ```
 
-By default, 500 corrupted copies are added and the random seed ensures
-reproducibility. Variations include character edits, address abbreviations,
-email/phone changes, and occasional missing values. For 5,000 source rows,
-the benchmark contains 5,500 rows.
+By default, 500 corrupted copies are added reproducibly. The generator writes
+`customers_benchmark.csv`, `known_matches.csv`, and `known_nonmatches.csv`.
+For 5,000 source rows, this produces 5,500 benchmark rows. `source_id` is
+retained for evaluation only and must not enter matching; the source `id` is
+not included as a matching field.
 
-The generator writes `customers_benchmark.csv`, `known_matches.csv`, and
-`known_nonmatches.csv` to the benchmark directory. It retains `source_id` only
-for evaluation and excludes `id`from matching records.
-The hard-negative labels do not add records.
-
-Run the benchmark through the same matching pipeline with:
+Run both strategies on the same benchmark, saving results separately:
 
 ```bash
 python -m src.main \
   --benchmark-dir "$HOME/Documents/record_linkage/benchmark" \
-  --output-dir "$HOME/Documents/record_linkage/results"
+  --output-dir "$HOME/Documents/record_linkage/baseline"
+
+python -m src.main_optimized \
+  --benchmark-dir "$HOME/Documents/record_linkage/benchmark" \
+  --output-dir "$HOME/Documents/record_linkage/optimized"
 ```
 
-In this mode, evaluation results include candidate recall, final
-precision/recall/F1, and hard-negative false-match rate when labels are
-available. `--input` and `--benchmark-dir` are mutually exclusive. Both
-commands expand `~` to your home directory.
+With labels, `evaluation_results.csv` reports candidate recall, final
+precision/recall/F1, and hard-negative false-match rate. Candidate recall
+measures how many known duplicates survived candidate generation; final recall
+measures how many were classified as matches. `performance_report.csv` reports
+candidate volume/reduction and execution time. Compare the two directories to
+see whether the optimized version meets the project goals of at least 90%
+fewer candidate comparisons and at least 95% precision.
+
+The all-pairs benchmark is intentionally expensive; use it for the baseline
+demonstration, not routine processing. `python -m src.main --help` and
+`python -m src.main_optimized --help` list path options. Both commands expand
+`~` to your home directory.
 
 ## Tests
-
-Run the unit tests from the project root:
 
 ```bash
 python -m pytest -q
 ```
-
-Tests use pytest's `tmp_path` fixture for temporary CSVs and output
-directories; those files are isolated from the project data directories.

@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from src.blocking import generate_multi_pass_pairs, generate_pairs_for_rule
+from optimisation_for_demo.blocking import generate_multi_pass_pairs, generate_pairs_for_rule
 
 
 def test_generate_pairs_for_rule_uses_exact_non_empty_values():

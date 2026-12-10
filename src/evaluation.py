@@ -27,7 +27,8 @@ def evaluate_run(
     """Calculate candidate recall and end-to-end matching metrics.
 
     Args:
-        candidate_pairs: Iterable of (record_id_left, record_id_right).
+        candidate_pairs: Iterable of (record_id_left, record_id_right), or
+            None when every possible pair was considered.
         pair_results: Iterable of classification dictionaries from matching.py.
         known_matches: DataFrame with record_id_left/right columns.
         source_ids: Mapping from record_id to source_id, used only for evaluation.
@@ -41,14 +42,18 @@ def evaluate_run(
     if not known_match_pairs:
         raise ValueError("known_matches must contain at least one pair.")
 
-    candidates = {
-        _pair_key(left_id, right_id)
-        for left_id, right_id in candidate_pairs
-    }
-    candidate_recall = (
-        len(candidates.intersection(known_match_pairs))
-        / len(known_match_pairs)
-    )
+    if candidate_pairs is None:
+        candidates = None
+        candidate_recall = 1.0
+    else:
+        candidates = {
+            _pair_key(left_id, right_id)
+            for left_id, right_id in candidate_pairs
+        }
+        candidate_recall = (
+            len(candidates.intersection(known_match_pairs))
+            / len(known_match_pairs)
+        )
 
     results = list(pair_results)
     predicted_match_pairs = {
@@ -93,7 +98,7 @@ def evaluate_run(
 
     record_count = len(source_ids)
     possible_pairs = record_count * (record_count - 1) // 2
-    candidate_count = len(candidates)
+    candidate_count = possible_pairs if candidates is None else len(candidates)
     candidate_reduction = (
         1 - candidate_count / possible_pairs
         if possible_pairs

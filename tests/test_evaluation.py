@@ -56,6 +56,23 @@ def test_evaluate_run_counts_labeled_hard_negative_false_matches():
     assert metrics["hard_negative_false_match_rate"] == 1
 
 
+def test_evaluate_run_supports_all_pairs_without_materialising_candidates():
+    metrics = evaluate_run(
+        candidate_pairs=None,
+        pair_results=[
+            {"record_id_left": "R1", "record_id_right": "R2", "outcome": "Match"}
+        ],
+        known_matches=_pairs(("R1", "R2")),
+        source_ids={"R1": "S1", "R2": "S1", "R3": "S2"},
+    )
+
+    assert metrics["possible_pairs"] == 3
+    assert metrics["candidate_pairs"] == 3
+    assert metrics["candidate_reduction"] == 0
+    assert metrics["candidate_recall"] == 1
+    assert metrics["final_precision"] == 1
+
+
 def test_evaluate_run_rejects_empty_or_malformed_ground_truth():
     with pytest.raises(ValueError, match="at least one pair"):
         evaluate_run([], [], _pairs(), {})

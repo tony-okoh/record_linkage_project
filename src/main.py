@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.blocking import generate_multi_pass_pairs
+from src.baseline import count_possible_pairs, iter_all_pairs
+from optimisation_for_demo.blocking import generate_multi_pass_pairs
 from src import data_loader
 from src.data_loader import load_benchmark
 from src.evaluation import evaluate_run
@@ -22,11 +23,13 @@ def run_pipeline(
     input_path=INPUT_DIR,
     output_dir=OUTPUT_DIR,
     benchmark_dir=None,
+    strategy="all-pairs",
 ):
-    """Run matching on source data, or evaluate an existing benchmark."""
+    """Run the selected matching strategy on source or benchmark records."""
+    if strategy not in {"all-pairs", "multi-pass"}:
+        raise ValueError("strategy must be 'all-pairs' or 'multi-pass'.")
+
     output_dir = Path(output_dir).expanduser()
-    started_at = time.perf_counter()
-    benchmark_path = None
     known_matches = None
     known_nonmatches = None
     source_ids = None
@@ -54,101 +57,150 @@ def run_pipeline(
 
     # Normalise the records.
     normalised_records = normalise_records(records)
-
-    # Generate candidate pairs using multi-pass blocking.
-    candidate_pairs = generate_multi_pass_pairs(normalised_records)
-
-    # Evaluate the candidate pairs against the known matches and non-matches.
     records_by_id = normalised_records.set_index("record_id", drop=False)
-    pair_results = [
-        classify_pair(records_by_id.loc[left_id], records_by_id.loc[right_id])
-        for left_id, right_id in candidate_pairs
-    ]
+    strategies = (strategy,)
+    performance_rows = []
+    evaluation_rows = []
+    matched_frames = []
+    review_frames = []
+    possible_pairs = count_possible_pairs(len(records))
 
-    elapsed_seconds = time.perf_counter() - started_at
-    if known_matches is not None:
-        metrics = evaluate_run(
-            candidate_pairs=candidate_pairs,
-            pair_results=pair_results,
-            known_matches=known_matches,
-            source_ids=source_ids,
-            known_nonmatches=known_nonmatches,
-        )
-    else:
-        record_count = len(records)
-        possible_pairs = record_count * (record_count - 1) // 2
-        metrics = {
-            "record_count": record_count,
+    for strategy in strategies:
+        started_at = time.perf_counter()
+        if strategy == "all-pairs":
+            candidate_pairs = None
+            pair_iterator = iter_all_pairs(normalised_records)
+            candidate_count = possible_pairs
+        else:
+            candidate_pairs = generate_multi_pass_pairs(normalised_records)
+            pair_iterator = iter(candidate_pairs)
+            candidate_count = len(candidate_pairs)
+
+        match_results = []
+        review_results = []
+        for processed_pairs, (left_id, right_id) in enumerate(pair_iterator, start=1):
+            result = classify_pair(
+                records_by_id.loc[left_id],
+                records_by_id.loc[right_id],
+            )
+            if result["outcome"] == "Match":
+                match_results.append(result)
+            elif result["outcome"] == "Review":
+                review_results.append(result)
+            if (
+                strategy == "all-pairs"
+                and processed_pairs % 250_000 == 0
+            ):
+                print(
+                    f"All-pairs baseline: processed {processed_pairs:,} "
+                    f"of {possible_pairs:,} pairs"
+                )
+
+        elapsed_seconds = time.perf_counter() - started_at
+        matched_frames.extend(match_results)
+        review_frames.extend(review_results)
+        performance_rows.append({
+            "record_count": len(records),
             "possible_pairs": possible_pairs,
-            "candidate_pairs": len(candidate_pairs),
+            "candidate_pairs": candidate_count,
             "candidate_reduction": (
-                1 - len(candidate_pairs) / possible_pairs
+                1 - candidate_count / possible_pairs if possible_pairs else 0.0
+            ),
+            "candidate_reduction_target": 0.90,
+            "candidate_reduction_target_met": (
+                1 - candidate_count / possible_pairs >= 0.90
                 if possible_pairs
-                else 0.0
+                else False
             ),
-            "predicted_matches": sum(
-                result["outcome"] == "Match" for result in pair_results
-            ),
-            "review_pairs": sum(
-                result["outcome"] == "Review" for result in pair_results
-            ),
-            "evaluation_available": False,
-            "evaluation_note": "Ground-truth labels were not provided.",
-        }
+            "predicted_matches": len(match_results),
+            "review_pairs": len(review_results),
+            "execution_time_seconds": elapsed_seconds,
+        })
 
-    metrics["strategy"] = "multi-pass"
-    metrics["execution_time_seconds"] = elapsed_seconds
+        if known_matches is None:
+            evaluation_rows.append({
+                "evaluation_available": False,
+                "evaluation_note": "Ground-truth labels were not provided.",
+            })
+        else:
+            metrics = evaluate_run(
+                candidate_pairs=candidate_pairs,
+                pair_results=match_results,
+                known_matches=known_matches,
+                source_ids=source_ids,
+                known_nonmatches=known_nonmatches,
+            )
+            evaluation_rows.append({
+                "evaluation_available": True,
+                "precision_target": 0.95,
+                "precision_target_met": metrics["final_precision"] >= 0.95,
+                **{
+                    key: value
+                    for key, value in metrics.items()
+                    if key not in {
+                        "record_count",
+                        "possible_pairs",
+                        "candidate_pairs",
+                        "candidate_reduction",
+                        "predicted_matches",
+                    }
+                },
+            })
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Write outputs to CSV files.
-    results_frame = pd.DataFrame(
-        pair_results,
-        columns=[
-            "record_id_left",
-            "record_id_right",
-            "name_similarity",
-            "address_similarity",
-            "email_similarity",
-            "phone_similarity",
-            "username_similarity",
-            "overall_score",
-            "comparable_fields",
-            "outcome",
-        ],
-    )
-    results_frame[results_frame["outcome"] == "Match"].to_csv(
+    result_columns = [
+        "record_id_left",
+        "record_id_right",
+        "name_similarity",
+        "address_similarity",
+        "email_similarity",
+        "phone_similarity",
+        "username_similarity",
+        "overall_score",
+        "comparable_fields",
+        "outcome",
+    ]
+    pd.DataFrame(matched_frames, columns=result_columns).to_csv(
         output_dir / "matched_records.csv",
         index=False,
     )
-    results_frame[results_frame["outcome"] == "Review"].to_csv(
+    pd.DataFrame(review_frames, columns=result_columns).to_csv(
         output_dir / "review_records.csv",
         index=False,
     )
 
-    pd.DataFrame([metrics]).to_csv(
+    pd.DataFrame(evaluation_rows).to_csv(
         output_dir / "evaluation_results.csv",
         index=False,
     )
-    pd.DataFrame([metrics]).to_csv(
+    pd.DataFrame(performance_rows).to_csv(
         output_dir / "performance_report.csv",
         index=False,
     )
 
-    print(f"Candidate pairs: {metrics['candidate_pairs']}")
-    if metrics.get("evaluation_available", True):
-        print(f"Candidate recall: {metrics['candidate_recall']:.3f}")
-        print(f"Final precision: {metrics['final_precision']:.3f}")
-        print(f"Final recall: {metrics['final_recall']:.3f}")
+    for row in performance_rows:
+        print(
+            f"{row['candidate_pairs']} candidates "
+            f"({row['candidate_reduction']:.1%} reduction), "
+            f"{row['execution_time_seconds']:.2f} seconds"
+        )
+    if known_matches is not None:
+        for row in evaluation_rows:
+            print(
+                f"Candidate recall "
+                f"{row['candidate_recall']:.3f}, final precision "
+                f"{row['final_precision']:.3f}, final recall "
+                f"{row['final_recall']:.3f}"
+            )
     else:
         print("Evaluation metrics unavailable; no ground-truth labels were provided.")
-    print(f"Execution time: {elapsed_seconds:.2f} seconds")
     print(f"Outputs written to: {output_dir}")
 
 
-def main(argv=None):
+def main(argv=None, strategy="all-pairs"):
     parser = argparse.ArgumentParser(
-        description="Run the customer record-linkage pipeline."
+        description=f"Run the {strategy} customer record-linkage pipeline."
     )
     parser.add_argument(
         "--input",
@@ -161,7 +213,11 @@ def main(argv=None):
     parser.add_argument(
         "--benchmark-dir",
         type=Path,
-        help="Optional prepared benchmark directory; enables ground-truth evaluation.",
+        default=None,
+        help=(
+            "Optional prepared benchmark directory; loads benchmark records "
+            "and evaluates this strategy against known labels."
+        ),
     )
     parser.add_argument(
         "--output-dir",
@@ -180,6 +236,7 @@ def main(argv=None):
             if args.benchmark_dir is not None
             else None
         ),
+        strategy=strategy,
     )
 
 

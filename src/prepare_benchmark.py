@@ -16,8 +16,8 @@ BENCHMARK_DIR = PROJECT_ROOT / "data" / "benchmark"
 
 # Keep the benchmark reproducible between runs.
 RANDOM_SEED = 42
-DUPLICATE_COUNT = 500
-HARD_NEGATIVE_COUNT = 500
+DUPLICATE_COUNT = 200
+HARD_NEGATIVE_COUNT = 200
 HARD_NEGATIVE_SIMILARITY = 0.78
 MAX_BLOCK_SIZE = 200
 
@@ -295,7 +295,7 @@ def create_benchmark(file_path=INPUT_DIR, duplicate_count=DUPLICATE_COUNT,
     benchmark = pd.concat(
         [customers, pd.DataFrame(duplicate_rows)],
         ignore_index=True,
-    ).drop(columns=["id", "card number", "ip address"], errors="ignore")
+    ).drop(columns=["id"], errors="ignore")
 
     hard_negatives = _hard_negative_pairs(customers)
     output_dir = Path(benchmark_dir).expanduser()
