@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 
 from src import main
+from optimisation_for_demo.main_optimized import run_pipeline as run_optimized_pipeline
 from src.main import run_pipeline
 
 
@@ -76,10 +77,9 @@ def test_optimized_entry_point_runs_only_multi_pass_strategy(tmp_path):
         "record_id_right": ["R2"],
     }).to_csv(benchmark_dir / "known_matches.csv", index=False)
 
-    run_pipeline(
+    run_optimized_pipeline(
         output_dir=output_dir,
         benchmark_dir=benchmark_dir,
-        strategy="multi-pass",
     )
 
     performance = pd.read_csv(output_dir / "performance_report.csv").iloc[0]
@@ -132,11 +132,10 @@ def test_run_pipeline_matches_source_data_without_benchmark_labels(tmp_path):
 def test_pipeline_cli_accepts_custom_paths_and_expands_home(monkeypatch):
     received = {}
 
-    def fake_run_pipeline(input_path, output_dir, benchmark_dir=None, strategy=None):
+    def fake_run_pipeline(input_path, output_dir, benchmark_dir=None):
         received["input_path"] = input_path
         received["output_dir"] = output_dir
         received["benchmark_dir"] = benchmark_dir
-        received["strategy"] = strategy
 
     monkeypatch.setattr(main, "run_pipeline", fake_run_pipeline)
 
@@ -148,4 +147,3 @@ def test_pipeline_cli_accepts_custom_paths_and_expands_home(monkeypatch):
     assert received["input_path"] == Path.home() / "Documents" / "customers.csv"
     assert received["output_dir"] == Path.home() / "Documents" / "results"
     assert received["benchmark_dir"] is None
-    assert received["strategy"] == "all-pairs"
